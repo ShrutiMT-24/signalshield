@@ -1,0 +1,14 @@
+//@version=5
+// Minimal TradingView strategy for testing SignalShield with real webhooks.
+// Size is in Delta contracts (BTCUSD: 1 contract = 0.001 BTC).
+// Alert dialog: Condition = this strategy, Webhook URL = https://<your-signalshield>/webhook/tradingview,
+// Message = the template from SignalShield's Setup tab.
+strategy("SignalShield test - EMA cross", overlay=true, default_qty_type=strategy.fixed, default_qty_value=100)
+fast = ta.ema(close, 9)
+slow = ta.ema(close, 21)
+if ta.crossover(fast, slow)
+    strategy.entry("L", strategy.long)
+if ta.crossunder(fast, slow)
+    strategy.close("L")
+plot(fast, color=color.teal)
+plot(slow, color=color.orange)

@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SignalShield · Safe Mode for Delta Trading Bot</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 2 4 7v8c0 7 5 12 12 15 7-3 12-8 12-15V7z' fill='%2334d3b5'/></svg>">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" width="26" height="26"><path d="M16 2 4 7v8c0 7 5 12 12 15 7-3 12-8 12-15V7z" fill="var(--accent)"/><path d="m11 16 3.5 3.5L21 13" stroke="#06221d" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div><b>SignalShield</b><span>Safe Mode for Delta Trading Bot</span></div>
+  </div>
+  <nav class="tabs">
+    <button data-tab="live" class="on">Live</button>
+    <button data-tab="bench">Benchmark</button>
+    <button data-tab="value">Value for Delta</button>
+    <button data-tab="setup">Setup</button>
+  </nav>
+  <div class="pills" id="pills"></div>
+</header>
+
+<main>
+<!-- ================= LIVE ================= -->
+<section id="tab-live" class="tab on">
+  <div class="stats" id="stats"></div>
+  <div class="grid">
+    <!-- column 1 -->
+    <div class="col">
+      <div class="card">
+        <h2><span class="num">1</span> Fire a TradingView alert</h2>
+        <p class="hint">Pick a situation or edit any field. The message below is POSTed to the real webhook, exactly as TradingView would send it.</p>
+        <div class="chips" id="scenarios">
+          <button data-s="normal">Normal trade</button>
+          <button data-s="lost">Lost alert (Ravi)</button>
+          <button data-s="dup">Duplicate</button>
+          <button data-s="late">Late alert</button>
+          <button data-s="fat">Fat finger</button>
+          <button data-s="lev">High leverage</button>
+          <button data-s="big">Big size / thin book</button>
+        </div>
+        <div class="form">
+          <label>Symbol<select id="f-symbol"></select></label>
+          <label>Side<div class="seg" id="f-side"><button data-v="buy" class="on">Buy</button><button data-v="sell">Sell</button></div></label>
+          <label>Quantity (contracts)<input id="f-qty" type="number" min="1" value="100"><small id="f-qty-hint"></small></label>
+          <label><span>Signal fired <b id="f-age-v">1 s</b> ago</span><input id="f-age" type="range" min="0" max="600" value="1"></label>
+          <label>TradingView thinks you hold
+            <div class="row2"><select id="f-prev"><option>flat</option><option>long</option><option>short</option></select>
+            <input id="f-prevsize" type="number" min="0" value="0"></div>
+            <small id="f-target"></small></label>
+          <label>Leverage<input id="f-lev" type="number" min="1" max="200" value="10"></label>
+        </div>
+        <details class="json"><summary>Alert message (JSON)</summary><textarea id="f-json" spellcheck="false"></textarea></details>
+        <button class="primary big" id="fire">Send alert to webhook</button>
+        <div id="fire-msg" class="msg"></div>
+      </div>
+
+      <div class="card">
+        <h2>Your Delta account <span class="tag" id="acct-mode"></span></h2>
+        <div id="acct"></div>
+        <div class="row3">
+          <button id="open-long">Open long</button><button id="open-short">Open short</button><button id="flatten">Flatten</button>
+        </div>
+        <p class="hint" id="acct-hint"></p>
+      </div>
+    </div>
+
+    <!-- column 2 -->
+    <div class="col wide">
+      <div class="card" id="journey">
+        <h2><span class="num">2</span> What SignalShield did</h2>
+        <div id="journey-body" class="empty">Send an alert to see each check, the decision and the reason.</div>
+      </div>
+      <div class="card">
+        <h2>Alert feed</h2>
+        <table class="feed"><thead><tr><th>Time</th><th>Order</th><th>Decision</th><th>Outcome</th><th>Decided in</th></tr></thead><tbody id="feed"></tbody></table>
+      </div>
+    </div>
+
+    <!-- column 3 -->
+    <div class="col">
+      <div class="card">
+        <h2>Live Delta market <span class="tag" id="mkt-src"></span></h2>
+        <div id="mkt-head" class="mkt-head"></div>
+        <svg id="spark" class="spark" viewBox="0 0 300 54" preserveAspectRatio="none"></svg>
+        <div class="book" id="book"></div>
+        <h3>Expected cost vs order size <small>(p90, % of margin)</small></h3>
+        <svg id="curve" class="curve" viewBox="0 0 300 150"></svg>
+        <p class="hint" id="curve-hint"></p>
+      </div>
+      <div class="card">
+        <h2>Your risk limits</h2>
+        <div class="limits" id="limits"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= BENCHMARK ================= -->
+<section id="tab-bench" class="tab">
+  <div class="card narrow">
+    <h2>Replay benchmark</h2>
+    <p class="hint">Simulates a TradingView strategy firing alerts, injects real-world faults (lost, doubled, late and oversized alerts) and runs every delivery through the same gate code against a <b>live Delta order book</b>. A simulated trader follows SignalShield's recommendation on held orders.</p>
+    <div class="form inline">
+      <label>Signals<input id="b-n" type="number" value="1000" min="50" max="3000"></label>
+      <label><span>Fault rate <b id="b-fr-v">15%</b></span><input id="b-fr" type="range" min="0" max="50" value="15"></label>
+      <label>Seed<input id="b-seed" type="number" value="42"></label>
+      <label>Symbol<select id="b-sym"></select></label>
+      <label class="check"><input id="b-state" type="checkbox" checked> Alerts include strategy state</label>
+      <button class="primary" id="b-run">Run benchmark</button>
+    </div>
+    <div id="b-out"></div>
+  </div>
+</section>
+
+<!-- ================= VALUE ================= -->
+<section id="tab-value" class="tab">
+  <div class="card narrow">
+    <h2>Value for Delta</h2>
+    <p class="hint">Average order size and taker fee come from live Delta data; catch rate from the benchmark. Every other number is an assumption you can change.</p>
+    <div class="value-grid">
+      <div class="form" id="v-inputs"></div>
+      <div id="v-out"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= SETUP ================= -->
+<section id="tab-setup" class="tab">
+  <div class="card narrow">
+    <h2>Connect a real TradingView strategy</h2>
+    <ol class="steps">
+      <li>In TradingView, create an alert on your strategy and tick <b>Webhook URL</b>.</li>
+      <li>Paste this URL: <code id="s-url"></code> <button class="mini" data-copy="s-url">Copy</button></li>
+      <li>Paste this message. It is Delta's own Trading Bot format plus the strategy's position fields: <button class="mini" data-copy="s-tmpl">Copy</button><pre id="s-tmpl"></pre></li>
+      <li>SignalShield replies within milliseconds, checks the alert, then sends, holds or blocks the order on Delta.</li>
+    </ol>
+    <h2>System status</h2>
+    <div id="s-status" class="kv"></div>
+    <div class="row3">
+      <button id="s-train">Train slippage model now</button>
+      <button id="s-reset" class="danger">Reset demo data</button>
+    </div>
+    <div id="s-msg" class="msg"></div>
+  </div>
+</section>
+</main>
+<div id="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
