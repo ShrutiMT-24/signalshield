@@ -1,49 +1,51 @@
 # SignalShield: Safe Mode for Delta's Trading Bot
 
-**Team Zero Friction · Team ID TM-CAB3CB6BF67 · Delta Exchange × Techfest 2026-27 · Features: Trading Bot + APIs**
+**Team Zero Friction · TM-CAB3CB6BF67 · Delta Exchange × Techfest IIT Bombay 2026-27 · Trading Bot + APIs**
+Repository: github.com/ShrutiMT-24/signalshield · Live app: link given on the submission form
 
-When a TradingView webhook alert is lost, doubled or late, Delta's Trading Bot still turns the next alert into an order. The alert carries only symbol, side, quantity and time, so it cannot know that the strategy and the real account no longer agree. One lost BUY makes the next SELL open a fresh short. At 10x leverage that can cost a large part of the margin, and nobody is told.
+## The problem
+Delta's Trading Bot turns every TradingView webhook alert into an order. An alert carries only symbol, side, quantity and time, so when one alert is lost, doubled or late, the next order still goes through. One lost BUY makes the next SELL open a fresh short. At 10x leverage that can cost a large part of the margin, and nobody is told.
 
-SignalShield sits between TradingView and Delta. It checks every alert before it becomes an order and then **ALLOWS** it, **ASKS** the trader (web or Telegram, with a recommended fix), or **BLOCKS** it with a plain-language reason.
+## What SignalShield does
+SignalShield sits between TradingView and Delta. Every alert passes three checks before it becomes an order. Then it **ALLOWS** the order, **ASKS** the trader (with a recommended fix: skip or resize), or **BLOCKS** it, always with a plain-English reason.
 
-## The user journey that runs end to end
-1. TradingView (or the built-in simulator, which posts to the same URL) sends an alert to `/webhook/tradingview`. SignalShield replies in milliseconds, well within TradingView's 3-second limit.
-2. **Gate 1, Alert check:** exact and near duplicates, freshness, size against the trader's usual size, and an **Isolation Forest** anomaly score on the alert stream (size, gap, side pattern, delivery delay, time of day). It starts from a seeded profile and is refit on every alert the trader lets through.
-3. **Gate 2, Position check:** reads the real position from **Delta `/v2/positions/margined`** and compares it with what TradingView believes (`{{strategy.prev_market_position}}`). It works out what the order would leave you holding and proposes the corrected order: skip, or resize so you end at the strategy's target.
-4. **Gate 3, Market check:** walks the live **Delta L2 order book** for the exact size and checks spread, fill against mark price, and price drift since the signal. A **LightGBM quantile model** (p50/p90) forecasts the cost over the next few seconds and converts it to % of margin at the trader's leverage. It also estimates the liquidation price after the order and offers the largest size that stays within the limit.
-5. **Decision:** fixed rules decide; the AI never acts alone. Missing data means ask (or block, if the trader chooses), never auto-send. An unanswered ask is skipped automatically.
-6. **Action:** the order goes to **Delta `POST /v2/orders`**, signed with HMAC-SHA256 as Delta's docs specify. It can be sent as is, resized, made reduce-only, or not sent. Every step, number and request is shown on the page.
+1. **Alert check:** exact and near duplicates, delivery delay, size against the trader's usual size, and an **Isolation Forest** anomaly score on the alert stream (size, gap, side pattern, delay, time of day). It is refit on the alerts the trader lets through.
+2. **Position check:** reads the real position from **Delta `/v2/positions/margined`** and compares it with what TradingView believes (`{{strategy.prev_market_position}}`). It works out what the order would leave you holding and proposes the corrected order.
+3. **Market check:** walks Delta's live **L2 order book** for the exact size and checks spread and fill against mark price. A **LightGBM quantile model** (p50/p90), trained on order books the app records from Delta, forecasts the cost over the next 10 s as % of margin. It also estimates the liquidation price after the order and offers the largest safe size.
 
-Judges can change any input (symbol, side, size, signal age, what TradingView believes, leverage, every risk limit) and see the result change. **Re-check** re-runs an old alert with new limits and fresh market data without sending anything.
+**Rules decide; the AI informs.** If Delta data is missing, SignalShield asks (or blocks, if the trader prefers) and never auto-sends. An unanswered ask is skipped after 120 s. Orders go to **Delta `POST /v2/orders`**, signed with HMAC-SHA256.
+
+## The judge's journey (every input editable)
+Fire an alert from the page. It is POSTed to the same webhook TradingView uses, using Delta's own alert format plus four strategy fields. Then watch the three checks, the decision and the reason. Approve, resize or skip it, and check the order ID against Delta's Order History. Seven presets are provided: normal, lost alert (Ravi), duplicate, late, fat finger, high leverage, and big size. Every risk limit is a slider, and **Re-check** re-runs an old alert under new limits with fresh data, sending nothing.
+
+## Results on Delta's real APIs (16 Dec 2026)
+| What we measured | Result |
+|---|---|
+| Real order through the full journey | ALLOW → SELL 30 BTCUSD @ 44,964, **Delta order id 2182276683**, matched in Delta's Order History |
+| Ravi's lost alert (Delta flat, TradingView long 30) | Held: *"would open a new short 30"* → Skip → no order on Delta |
+| Faulty alerts caught (1,000 signals, 15% faults, live BTCUSD book) | **100%** (213/213) · goal 95%+ |
+| Clean alerts blocked / held to ask | **0.0%** / 2.0% · goal under 2% blocked |
+| Decision compute time | **25 ms** avg, 28.5 ms p95 · goal under 1 s |
+| Account out of sync with the strategy | **97.7% without → 7.4% with** SignalShield |
+| Final position after 1,000 signals (strategy: short 30) | With SignalShield **short 30**; without: short 1,260 |
+| Slippage model | LightGBM trained on 14,000+ samples from recorded Delta books |
+
+Live end-to-end decisions took 0.4–1.7 s, mostly one fresh position read from Delta's testnet. Market data is reused for at most 3 s; the position is always read fresh.
+
+## Case for Delta
+With 5,000 bot traders × 6 alerts a day, live average order and taker fee, 0.5% faulty alerts, 95% caught, and 10% of traders quitting bots after a bad trade, the model gives **about USD 112K of extra fee revenue a month (+18.6% on bot fees)** and **about USD 57K of trader losses avoided a month**. The extra revenue comes from 428 traders kept and 500 new automators (1% of 50,000 manual traders). All assumptions can be edited in the app's Value tab.
+**Ship path:** an optional **Safe Mode** switch on the existing Trading Bot, using the same alert message and six existing endpoints (products, tickers, l2orderbook, history/candles, positions/margined, orders). Nothing changes in the matching engine or margin rules.
 
 ## Run it
 ```bash
-cp .env.example .env          # add Delta testnet API key + secret (or leave empty for paper mode)
-./run.sh                      # http://localhost:8000   (./run.sh tunnel gives a public https URL)
-python -m pytest -q tests     # 15 tests: every gate, signing, and a full journey through the app
+pip install -r requirements.txt
+cp .env.example .env                    # Delta testnet key + secret (empty = paper mode)
+uvicorn backend.app:app --host 0.0.0.0 --port 8000
+python -m pytest -q tests               # 15 tests: checks, signing, full journey
+cloudflared tunnel --url http://localhost:8000
 ```
-Docker: `docker build -t signalshield . && docker run -p 8000:8000 --env-file .env -v $PWD/data:/app/data signalshield`
+Modes: paper (no key; fills priced on the live Delta book) · testnet (real orders, no real funds) · prepare-only (`SEND_ORDERS=false`) · replay (`MARKET_SOURCE=replay`, recorded Delta books, as a backup if internet fails). Optional add-ons: Telegram Approve/Skip buttons, and LLM rewording of explanations (any number not in the facts is rejected).
+**Delta India keys only work from whitelisted Indian IPs.** Whitelist both the IPv4 and IPv6 address of the machine running the app.
 
-| Mode | Market data | Positions and orders |
-|---|---|---|
-| Paper (no key) | Live Delta India public REST | Local ledger, filled by walking the live Delta book |
-| Testnet (default with key) | Live Delta India public REST | Delta India testnet account: real orders, no real funds |
-| Prepare-only (`SEND_ORDERS=false`) | Live | Order is built and signed but not sent; the request is shown |
-| Replay (`MARKET_SOURCE=replay`) | Delta books recorded earlier by the app | Backup if venue internet fails; labelled "replay" in the UI |
-
-**Important:** Delta India API keys only work from **whitelisted Indian IP addresses**, both trading and read-only keys. Run the backend on a laptop on campus (with `./run.sh tunnel` for the public link), or on a Mumbai-region VM with a static IP, and whitelist that IP on the key. Keep the clock in sync, because signatures expire after 5 seconds.
-
-## Connecting real TradingView
-The Setup tab shows the webhook URL and the alert message. The message is Delta's own Trading Bot format (`symbol, side, qty, trigger_time`) plus TradingView's strategy-position placeholders. Without those placeholders SignalShield falls back to its own record of earlier alerts. TradingView webhooks need a paid plan and 2FA. `scripts/example_strategy.pine` is a minimal test strategy.
-
-## Architecture
-`backend/app.py` FastAPI (webhook, REST, WebSocket) → `engine.py` (queue, pipeline, approvals, timeouts) → `gates/alert_gate.py`, `position_gate.py`, `market_gate.py` → `decide.py` (rules, options, explanation; an optional LLM only rewords, and any number not in the facts is rejected) → `delta_client.py` (public market data, signed account calls, paper ledger, replay). Supporting modules: `models/anomaly.py` (IsolationForest), `models/slippage.py` (LightGBM p50/p90, trained on books recorded by `collector.py`, retrained every 10 minutes, tested on the newest 20%), `benchmark.py`, `value.py`, `telegram.py` (Approve/Skip buttons). The frontend is plain HTML/JS with no build step. Storage is SQLite.
-
-**Delta endpoints used:** `GET /v2/products/{symbol}`, `/v2/tickers/{symbol}`, `/v2/l2orderbook/{symbol}`, `/v2/history/candles`, `/v2/positions/margined`, `POST /v2/orders`. That is about 4 weighted reads per alert (weight 12) against a quota of 20,000 per 5 minutes. No new infrastructure is needed at Delta, and the matching engine and margin rules are unchanged.
-
-## Case for Delta
-- **Benchmark tab:** 1,000 simulated signals with lost, doubled, late and oversized alerts, run through the same gate code against a live Delta order book. The goals from our Round 1 deck are 95%+ of faulty alerts caught, under 2% of clean alerts blocked, and under 1 second per decision. The tab also shows how often the account drifts out of sync with the strategy, with and without SignalShield.
-- **Value tab:** average order size and taker fee come from live Delta data, and the catch rate from the benchmark; every other assumption can be edited. It shows trader losses avoided and the extra fee revenue from traders who keep automating and traders who start because Safe Mode exists.
-- **Ship path:** an optional **Safe Mode** switch on the existing Trading Bot, using the same alert message plus four strategy fields. Marketplace creators could ship strategies with safety defaults turned on.
-
-**Limits (stated honestly):** the liquidation estimate uses the isolated-margin formula with the product's maintenance margin. The slippage model is only as good as the hours of books recorded. The benchmark uses simulated faults, not measured TradingView failure rates. Leverage is used for risk maths; SignalShield does not change the position's leverage on Delta.
+**Code:** `backend/app.py` (FastAPI, webhook, WebSocket) → `engine.py` (pipeline, approvals) → `gates/` (alert, position, market checks) → `decide.py` (rules, explanation) → `delta_client.py` (public + signed REST, paper, replay); `models/anomaly.py`, `models/slippage.py`, `collector.py`, `benchmark.py`, `value.py`; plain HTML/JS frontend; SQLite storage.
+**Limits:** the liquidation estimate uses the isolated-margin formula. Benchmark faults are simulated, not measured TradingView failure rates. Leverage is used only for risk maths; it does not change Delta's setting.
