@@ -1,7 +1,8 @@
 # SignalShield: Safe Mode for Delta's Trading Bot
 
 **Team Zero Friction · TM-CAB3CB6BF67 · Delta Exchange × Techfest IIT Bombay 2026-27 · Trading Bot + APIs**
-Repository: github.com/ShrutiMT-24/signalshield · Live app: link given on the submission form
+Repository: github.com/ShrutiMT-24/signalshield 
+Live app:https://washcloth-battalion-dry.ngrok-free.dev
 
 ## The problem
 Delta's Trading Bot turns every TradingView webhook alert into an order. An alert carries only symbol, side, quantity and time, so when one alert is lost, doubled or late, the next order still goes through. One lost BUY makes the next SELL open a fresh short. At 10x leverage that can cost a large part of the margin, and nobody is told.
