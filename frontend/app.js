@@ -65,11 +65,14 @@ const LIMITS = [
 async function loadSettings() { S.settings = await api("/api/settings"); renderLimits(); }
 function renderLimits() {
   const s = S.settings, el = $("#limits");
-  el.innerHTML = LIMITS.map(([k, l, mn, mx, st, f]) => `<div class="lim"><label>${l}<b id="lv-${k}">${f(s[k])}</b></label>
+  const SIMPLE_KEYS = ["leverage", "slip_margin_ask_pct", "liq_buffer_pct"];
+  el.innerHTML = LIMITS.map(([k, l, mn, mx, st, f]) => `<div class="lim${SIMPLE_KEYS.includes(k) ? "" : " adv"}"><label>${l}<b id="lv-${k}">${f(s[k])}</b></label>
     <input type="range" data-k="${k}" min="${mn}" max="${mx}" step="${st}" value="${s[k]}"></div>`).join("") +
     `<div class="lim"><label>Your usual ${esc(S.symbol)} size<b>${typical()} contracts</b></label><input type="number" id="lim-typ" min="1" value="${typical()}"></div>
-     <div class="lim tog">Block orders that leave the wrong position (don't ask) <input type="checkbox" data-k="block_wrong_way" ${s.block_wrong_way ? "checked" : ""}></div>
-     <div class="lim tog">Block (not ask) when Delta data is missing <input type="checkbox" data-k="block_when_data_missing" ${s.block_when_data_missing ? "checked" : ""}></div>`;
+     <div class="lim tog adv">Block orders that leave the wrong position (don't ask) <input type="checkbox" data-k="block_wrong_way" ${s.block_wrong_way ? "checked" : ""}></div>
+     <div class="lim tog adv">Block (not ask) when Delta data is missing <input type="checkbox" data-k="block_when_data_missing" ${s.block_when_data_missing ? "checked" : ""}></div>
+     <p class="hint simple-only">More limits in Detailed view.</p>`;
+  renderSafe();
   $$("input[type=range]", el).forEach(i => {
     const f = LIMITS.find(x => x[0] === i.dataset.k)[5];
     i.oninput = () => $("#lv-" + i.dataset.k).textContent = f(+i.value);
@@ -78,6 +81,21 @@ function renderLimits() {
   $$("input[type=checkbox]", el).forEach(i => i.onchange = () => saveSetting({ [i.dataset.k]: i.checked }));
   $("#lim-typ").onchange = e => saveSetting({ typical_qty: { [S.symbol]: +e.target.value } });
 }
+function renderSafe() {
+  const on = !!S.settings.safe_mode;
+  $("#safe-toggle").checked = on;
+  $("#modebar").classList.toggle("off", !on);
+  $("#safe-desc").textContent = on ? "ON: every TradingView alert is checked before it becomes a Delta order."
+    : "OFF: alerts go straight to Delta with no checks, like the Trading Bot today.";
+}
+$("#safe-toggle").onchange = e => saveSetting({ safe_mode: e.target.checked });
+S.view = (() => { try { return localStorage.getItem("ssView") || "simple"; } catch { return "simple"; } })();
+function applyView() {
+  document.body.classList.toggle("simple", S.view === "simple");
+  $$("#view-seg button").forEach(b => b.classList.toggle("on", b.dataset.v === S.view));
+}
+$$("#view-seg button").forEach(b => b.onclick = () => { S.view = b.dataset.v; try { localStorage.setItem("ssView", S.view); } catch { } applyView(); renderJourney(); });
+applyView();
 async function saveSetting(patch) {
   S.settings = await api("/api/settings", { method: "POST", body: patch });
   renderLimits(); updateForm(); loadMarket(); toast("Limit saved - new alerts use it. Use 'Re-check' to apply it to an old one.");
@@ -253,7 +271,7 @@ function upsert(rec) {
   renderFeed(); if (rec.alert.id === S.selected) renderJourney();
 }
 function outcomeText(r) {
-  return { queued: "checking…", pending: "waiting for you", executing: "sending…", executed: r.action?.summary?.split(":")[0] || "sent",
+  return { queued: "checking…", pending: "waiting for you", executing: "sending…", executed: (r.action?.summary?.split(":")[0] || "sent") + (r.safe_mode === false ? " (Safe Mode OFF)" : ""),
     blocked: "blocked", skipped: "skipped", order_error: "order failed" }[r.status] || r.status;
 }
 function renderFeed() {
@@ -261,7 +279,7 @@ function renderFeed() {
     const a = r.alert, v = r.decision?.verdict;
     return `<tr data-id="${a.id}" class="${a.id === S.selected ? "sel" : ""}"><td>${tm(a.received_at)}</td>
       <td><b class="side-${a.side}">${a.side.toUpperCase()}</b> ${a.qty} ${esc(a.symbol)}</td>
-      <td>${v ? `<span class="badge ${v}">${v}</span>` : "…"}</td><td>${esc(outcomeText(r))}</td>
+      <td>${r.safe_mode === false ? `<span class="badge OFFB">SAFE MODE OFF</span>` : v ? `<span class="badge ${v}">${v}</span>` : "…"}</td><td>${esc(outcomeText(r))}</td>
       <td>${r.latency_ms ? Math.round(r.latency_ms) + " ms" : ""}</td></tr>`;
   }).join("") || `<tr><td colspan="5" class="hint">No alerts yet.</td></tr>`;
   $$("#feed tr[data-id]").forEach(tr => tr.onclick = () => { S.selected = tr.dataset.id; renderFeed(); renderJourney(); });
@@ -269,32 +287,68 @@ function renderFeed() {
 const GNAME = { alert: "Alert check", position: "Position check", market: "Market check" };
 const GSUB = { alert: "repeat · age · size · AI", position: "TradingView vs Delta", market: "slippage · liquidation" };
 const SWORD = { pass: "pass", warn: "warning", fail: "stop", error: "no data" };
-function renderJourney() {
-  const r = S.alerts.find(x => x.alert.id === S.selected), el = $("#journey-body");
-  if (!r) return;
-  el.className = "";
+const PLAIN = { ALLOW: ["\u2713", "Sent to Delta"], ASK: ["!", "Needs your OK"], BLOCK: ["\u2715", "Stopped \u2013 not sent"] };
+function actionsHtml(d) {
+  const opts = [...d.options].sort((x, y) => (y.key === d.recommended) - (x.key === d.recommended));
+  return `<div class="actions">${opts.map(o => `<button data-c="${o.key}" class="${o.key === d.recommended ? "rec" : ""}">${esc(o.label)}</button>`).join("")}
+    <span class="countdown" id="cd"></span></div>`;
+}
+function gateLine(r, g) {
+  const gr = (r.gates || []).find(x => x.gate === g); if (!gr) return "";
+  const bad = gr.checks.find(c => ["block", "error"].includes(c.severity)) || gr.checks.find(c => c.severity === "ask");
+  const cls = { pass: "ok", warn: "warn", error: "warn", fail: "bad" }[gr.status], ic = { ok: "\u2713", warn: "!", bad: "\u2715" }[cls];
+  let text;
+  if (bad) text = bad.detail;
+  else if (g === "alert") text = "Alert looks normal: fresh, usual size, not a repeat.";
+  else if (g === "position") text = gr.facts.expected_before != null ? "Your Delta position matches what TradingView expects." : "Delta position read (this alert carries no strategy position to compare).";
+  else text = `Market OK: costs about ${fx(gr.facts.cost_margin_pct, 1)}% of margin${gr.facts.liq_distance_pct ? `, liquidation ${fx(gr.facts.liq_distance_pct, 1)}% away` : ""}.`;
+  return `<li class="${cls}"><span>${ic}</span><span><b>${GNAME[g]}:</b> ${esc(text)}</span></li>`;
+}
+function simpleHtml(r) {
+  const a = r.alert, d = r.decision, off = r.safe_mode === false;
+  let cls = d.verdict, [icon, title] = PLAIN[d.verdict], reason = esc(r.explanation_llm || r.explanation);
+  if (off) {
+    cls = d.verdict === "ALLOW" ? "ALLOW" : "OFF"; icon = "\u2197"; title = "Sent straight to Delta (Safe Mode OFF)";
+    reason = d.verdict === "ALLOW" ? "The checks found nothing wrong, so Safe Mode would have sent it too."
+      : `With Safe Mode ON this order would have been ${d.verdict === "ASK" ? "held for your OK" : "stopped"}: ${esc(d.reasons.slice(0, 2).map(x => x.detail.replace(/\.$/, "")).join("; "))}.`;
+  }
+  if (r.status === "order_error") {
+    const raw = JSON.stringify(r.order?.error || r.order?.response || r.action?.summary || "");
+    const code = (raw.match(/insufficient_margin|ip_not_whitelisted|[a-z]+_[a-z_]+/) || [""])[0];
+    const why = { insufficient_margin: "not enough free margin in the wallet (close the open position or add funds)",
+      ip_not_whitelisted: "this network's IP is not whitelisted on the Delta API key" }[code] || (code ? code.replace(/_/g, " ") : "see Detailed view");
+    cls = "ASK"; icon = "!"; title = "Allowed, but Delta refused the order";
+    reason = `SignalShield's checks passed, but Delta did not accept it: ${esc(why)}. No position changed.`;
+  }
+  let h = `<div class="scard ${cls}"><div class="sicon">${icon}</div><div><div class="stitle">${title}</div>
+    <div class="sorder"><b class="side-${a.side}">${a.side.toUpperCase()}</b> ${a.qty} ${esc(a.symbol)} \u00b7 ${tm(a.received_at)}${r.latency_ms ? " \u00b7 decided in " + Math.round(r.latency_ms) + " ms" : ""}</div>
+    <div class="sreason">${reason}</div></div></div>`;
+  if (r.status === "pending") h += actionsHtml(d);
+  else if (r.action) h += `<div class="outcome"><b>${esc(r.action.summary)}</b>${r.order?.order_id ? `<small>Delta order id ${r.order.order_id}</small>` : ""}</div>`;
+  return h + `<ul class="checklist">${["alert", "position", "market"].map(g => gateLine(r, g)).join("")}</ul>`;
+}
+function fullHtml(r, withActions) {
   const a = r.alert, d = r.decision;
   const head = `<div class="jhead"><span class="order"><span class="side-${a.side}">${a.side.toUpperCase()}</span> ${a.qty} ${esc(a.symbol)}</span>
-    <span class="meta">from ${esc(a.source)} at ${tm(a.received_at)}${a.trigger_time ? " · signal " + Math.max(0, Math.round(a.received_at - a.trigger_time)) + " s earlier" : ""}${r.latency_ms ? " · decided in " + Math.round(r.latency_ms) + " ms" : ""}</span></div>`;
+    <span class="meta">from ${esc(a.source)} at ${tm(a.received_at)}${a.trigger_time ? " \u00b7 signal " + Math.max(0, Math.round(a.received_at - a.trigger_time)) + " s earlier" : ""}${r.latency_ms ? " \u00b7 decided in " + Math.round(r.latency_ms) + " ms" : ""}</span></div>`;
   const nodes = [`<div class="node pass"><b>Received</b><small>replied at once</small></div>`];
   ["alert", "position", "market"].forEach(g => {
     const gr = r.gates?.find(x => x.gate === g);
-    nodes.push(gr ? `<div class="node ${gr.status}"><b>${GNAME[g]}</b><small>${SWORD[gr.status]} · ${gr.ms < 1 ? "<1" : Math.round(gr.ms)} ms</small></div>`
+    nodes.push(gr ? `<div class="node ${gr.status}"><b>${GNAME[g]}</b><small>${SWORD[gr.status]} \u00b7 ${gr.ms < 1 ? "<1" : Math.round(gr.ms)} ms</small></div>`
       : `<div class="node wait"><b>${GNAME[g]}</b><small>${GSUB[g]}</small></div>`);
   });
   nodes.push(d ? `<div class="node ${{ ALLOW: "pass", ASK: "warn", BLOCK: "fail" }[d.verdict]}"><b>${{ ALLOW: "Allow", ASK: "Ask me", BLOCK: "Block" }[d.verdict]}</b><small>risk ${d.risk_score}/100</small></div>`
-    : `<div class="node wait"><b>Decision</b><small>…</small></div>`);
+    : `<div class="node wait"><b>Decision</b><small>\u2026</small></div>`);
   let html = head + `<div class="pipe">${nodes.join("")}</div>`;
-  if (!d) { el.innerHTML = html; return; }
+  if (!d) return html;
+  if (r.safe_mode === false) html += `<div class="outcome" style="border-color:var(--block)"><b>Safe Mode was OFF</b><small>The order was sent straight to Delta without waiting for this decision.</small></div>`;
   const expl = r.explanation_llm || r.explanation, by = r.explanation_llm ? `Written by ${esc(r.explained_by_llm)} from the rule results (numbers checked)` : "Generated from the rule results";
   html += `<div class="verdict ${d.verdict}"><div class="vbig"><span class="badge ${d.verdict}">${d.verdict}</span><small>risk ${d.risk_score}/100</small><div class="risk"><i style="width:${d.risk_score}%"></i></div></div>
     <div class="expl">${esc(expl)}<span class="by">${by}</span></div></div>`;
-  if (r.status === "pending") {
-    html += `<div class="actions">${d.options.map(o => `<button data-c="${o.key}" class="${o.key === d.recommended ? "rec" : ""}">${esc(o.label)}</button>`).join("")}
-      <span class="countdown" id="cd"></span></div>`;
-  } else if (r.action) {
+  if (r.status === "pending" && withActions) html += actionsHtml(d);
+  if (r.action) {
     const ord = r.order;
-    html += `<div class="outcome"><b>${esc(r.action.summary)}</b><small>Decided by ${esc(r.action.via)} at ${tm(r.action.t)}${ord?.order_id ? " · Delta order id " + ord.order_id : ""}</small>
+    html += `<div class="outcome"><b>${esc(r.action.summary)}</b><small>Decided by ${esc(r.action.via)} at ${tm(r.action.t)}${ord?.order_id ? " \u00b7 Delta order id " + ord.order_id : ""}</small>
       ${ord ? `<details class="raw"><summary>Order request${ord.response ? " and Delta response" : ""}</summary><pre>${esc(JSON.stringify(ord.request?.body ? { request: ord.request, response: ord.response, signed_headers: ord.signed_headers, error: ord.error } : ord, null, 1))}</pre></details>` : ""}</div>`;
   }
   html += `<div class="gates">${r.gates.map(g => `<div class="gate"><div class="gh">${GNAME[g.gate]}<span class="badge ${{ pass: "ALLOW", warn: "ASK", fail: "BLOCK", error: "ASK" }[g.status]}" style="font-size:10.5px">${SWORD[g.status].toUpperCase()}</span><small>${GSUB[g.gate]}</small></div>
@@ -303,14 +357,29 @@ function renderJourney() {
   const rc = S.rechecks[a.id];
   html += `<div class="recheck"><button id="rc">Re-check with current limits &amp; live data</button><span class="res">${rc ? `<span class="badge ${rc.decision.verdict}">${rc.decision.verdict}</span> ${esc(rc.explanation)}` : `<small>Change a limit on the right, then re-check (nothing is sent).</small>`}</span></div>`;
   const mf = r.gates[2]?.facts || {};
-  if (mf.notional_usd) html += `<p class="hint">Order value ${usd(mf.notional_usd)} · margin ${usd(mf.margin_usd)} at ${mf.leverage}x · expected cost ${usd(mf.cost_usd)} · slippage model: ${esc(mf.forecast?.method)}. Market data: ${esc(r.market_source)}.</p>`;
-  el.innerHTML = html;
+  if (mf.notional_usd) html += `<p class="hint">Order value ${usd(mf.notional_usd)} \u00b7 margin ${usd(mf.margin_usd)} at ${mf.leverage}x \u00b7 expected cost ${usd(mf.cost_usd)} \u00b7 slippage model: ${esc(mf.forecast?.method)}. Market data: ${esc(r.market_source)}.</p>`;
+  return html;
+}
+function renderJourney() {
+  const r = S.alerts.find(x => x.alert.id === S.selected), el = $("#journey-body");
+  if (!r) return;
+  el.className = "";
+  const a = r.alert, d = r.decision, simple = S.view === "simple";
+  if (simple && !d) {
+    el.innerHTML = `<div class="scard wait"><div class="sicon">\u2026</div><div><div class="stitle">Checking\u2026</div><div class="sorder">${a.side.toUpperCase()} ${a.qty} ${esc(a.symbol)}</div></div></div>`;
+    return;
+  }
+  const full = fullHtml(r, !simple);
+  el.innerHTML = simple ? simpleHtml(r) + `<details class="more"${S.moreOpen ? " open" : ""}><summary>Show all checks, numbers and the order sent</summary>${full}</details>` : full;
+  const det = $("details.more", el); if (det) det.ontoggle = () => { S.moreOpen = det.open; };
+  if (!d) return;
   $$(".actions button", el).forEach(b => b.onclick = async () => {
     $$(".actions button", el).forEach(x => x.disabled = true);
     try { upsert(await api(`/api/alerts/${a.id}/resolve`, { method: "POST", body: { choice: b.dataset.c } })); loadAccount(); loadStats(); }
     catch (e) { toast(e.message); loadAlerts(); }
   });
-  $("#rc", el).onclick = async () => { $("#rc").disabled = true; try { S.rechecks[a.id] = await api(`/api/alerts/${a.id}/recheck`, { method: "POST" }); } catch (e) { toast(e.message); } renderJourney(); };
+  const rcb = $("#rc", el);
+  if (rcb) rcb.onclick = async () => { rcb.disabled = true; try { S.rechecks[a.id] = await api(`/api/alerts/${a.id}/recheck`, { method: "POST" }); } catch (e) { toast(e.message); } renderJourney(); };
 }
 setInterval(() => {
   const r = S.alerts.find(x => x.alert.id === S.selected), cd = $("#cd");
@@ -368,7 +437,8 @@ $("#b-run").onclick = async () => {
 const VLAB = { bot_users: "Active Trading Bot / API traders", alerts_per_user_day: "Alerts per trader per day", avg_order_usd: "Average order (USD) - live",
   fault_rate_pct: "Faulty alerts (%)", caught_pct: "Caught by SignalShield (%) - benchmark", loss_per_fault_pct: "Avg cost of an unwanted order (% of order)",
   churn_after_bad_trade_pct: "Traders who quit bots after a bad trade (%)", manual_traders: "Manual F&O traders", new_automators_pct: "Who start automating with Safe Mode (%)",
-  taker_rate_pct: "Delta taker fee (%) - live" };
+  taker_rate_pct: "Delta taker fee (%) - live", pro_price_usd: "Optional Safe Mode Pro fee (USD / trader / month)",
+  pro_adoption_pct: "Bot traders who buy Pro (%)" };
 async function loadValue(inputs) {
   const body = { symbol: S.symbol, ...(inputs || S.valueInputs || {}) };
   if (!inputs && S.lastBench) body.caught_pct = S.lastBench.caught_pct;
@@ -379,22 +449,30 @@ async function loadValue(inputs) {
     $$("#v-inputs input").forEach(i => i.onchange = () => { const inp = {}; $$("#v-inputs input").forEach(x => inp[x.dataset.k] = +x.value); loadValue(inp); });
   }
   const s = v.session;
-  $("#v-out").innerHTML = `<div class="cards" style="grid-template-columns:1fr 1fr">
-      <div class="kpi good"><b>${usd(v.extra_fee_revenue_usd)}</b><span>extra Delta fee revenue / month (${fx(v.extra_fee_revenue_usd / Math.max(v.baseline_fee_revenue_usd, 1) * 100, 1)}% on top of today's bot fees)</span></div>
-      <div class="kpi good"><b>${usd(v.trader_losses_avoided_usd)}</b><span>trader losses avoided / month</span></div>
-      <div class="kpi"><b>${fx(v.extra_orders_per_month, 0)}</b><span>extra orders / month from retained + new automators</span></div>
-      <div class="kpi"><b>${fx(v.traders_retained_per_month, 0)} + ${fx(v.new_automators, 0)}</b><span>traders kept + new traders automating</span></div></div>
-    <table class="simple"><tr><td>Bad orders caught per month</td><td>${fx(v.caught_per_month, 0)} of ${fx(v.faulty_orders_per_month, 0)}</td></tr>
-      <tr><td>Volume kept on Delta (retained traders)</td><td>${usd(v.retained_volume_usd)}</td></tr>
-      <tr><td>New automated volume</td><td>${usd(v.new_volume_usd)}</td></tr>
-      <tr><td>Today's bot volume at these inputs</td><td>${usd(v.baseline_bot_volume_usd)}</td></tr></table>
-    <h3>Formulas</h3><pre>${Object.values(v.formulae).join("\n")}</pre>
-    <h3>Measured in this session</h3>
-    <p>${s.total} alerts checked · ${s.by_verdict.ASK} held · ${s.by_verdict.BLOCK} blocked · ${s.wrong_way_trades_stopped} wrong-way trades stopped · ${usd(s.unwanted_notional_avoided_usd)} unwanted exposure avoided · avg decision ${s.avg_latency_ms ? Math.round(s.avg_latency_ms) + " ms" : "–"}</p>
-    <h3>Why Delta can ship it</h3>
-    <ul class="hint" style="font-size:13px"><li>An optional <b>Safe Mode</b> switch on the existing Trading Bot - same alert message, one extra JSON field set.</li>
-      <li>Uses only existing public endpoints: products, tickers, l2orderbook, history/candles, positions/margined, orders.</li>
-      <li>About 4 reads per alert (weight 12) against a 20,000 per 5-minute quota; matching engine and margin rules unchanged.</li></ul>`;
+  $("#v-out").innerHTML = `<div class="kpi good" style="margin-bottom:12px"><b style="font-size:34px">${usd(v.total_extra_revenue_usd)}</b>
+      <span>extra revenue for Delta every month (+${fx(v.total_extra_revenue_usd / Math.max(v.baseline_fee_revenue_usd, 1) * 100, 1)}% on today's Trading Bot fees)</span></div>
+    <h3>Where the money comes from</h3>
+    <table class="simple revsrc">
+      <tr><td><b>1. Traders who stay.</b> A bad automated trade makes traders quit bots. Safe Mode stops ${fx(v.caught_per_month, 0)} bad orders a month, so ${fx(v.traders_retained_per_month, 0)} traders keep trading and paying fees.</td><td>${usd(v.retained_fee_revenue_usd)}</td></tr>
+      <tr><td><b>2. New traders who start automating.</b> ${fx(v.new_automators, 0)} cautious manual traders switch on bots because Safe Mode exists.</td><td>${usd(v.new_fee_revenue_usd)}</td></tr>
+      <tr><td><b>3. Optional Safe Mode Pro.</b> ${fx(v.inputs.pro_adoption_pct, 0)}% of bot traders pay ${usd(v.inputs.pro_price_usd)} a month (set to 0 to keep it free).</td><td>${usd(v.pro_revenue_usd)}</td></tr>
+    </table>
+    <p class="hint">Traders also avoid about ${usd(v.trader_losses_avoided_usd)} of losses a month, so they keep more money to trade on Delta.</p>
+    <h3>If Delta adds it later: one extra step, no new infrastructure</h3>
+    <div class="flow"><div><b>TradingView alert</b>same message as today</div><i>\u2192</i>
+      <div><b>Delta Trading Bot</b>existing webhook</div><i>\u2192</i>
+      <div class="new"><b>Safe Mode check</b>one small service \u00b7 about 25 ms</div><i>\u2192</i>
+      <div><b>Delta order engine</b>unchanged</div></div>
+    <p class="hint">How Delta would add it: (1) run this one small service (one Docker container) next to the Trading Bot, (2) call it once before each bot order, (3) show a Safe Mode ON/OFF switch in Trading Bot settings. It only reads data Delta already has (position, order book, recent prices) through 6 existing API endpoints, about 4 reads per alert. No change to matching, margin or the order engine; turning it OFF gives today's behaviour back.</p>
+    <details class="more"><summary>Show the maths and this session's numbers</summary>
+      <table class="simple"><tr><td>Bad orders caught per month</td><td>${fx(v.caught_per_month, 0)} of ${fx(v.faulty_orders_per_month, 0)}</td></tr>
+        <tr><td>Volume kept on Delta (traders who stay)</td><td>${usd(v.retained_volume_usd)}</td></tr>
+        <tr><td>New automated volume</td><td>${usd(v.new_volume_usd)}</td></tr>
+        <tr><td>Extra orders per month</td><td>${fx(v.extra_orders_per_month, 0)}</td></tr>
+        <tr><td>Today's bot volume at these inputs</td><td>${usd(v.baseline_bot_volume_usd)}</td></tr></table>
+      <pre>${Object.values(v.formulae).join("\n")}</pre>
+      <p>${s.total} alerts checked \u00b7 ${s.by_verdict.ASK} held \u00b7 ${s.by_verdict.BLOCK} blocked \u00b7 ${s.wrong_way_trades_stopped} wrong-position orders stopped \u00b7 avg decision ${s.avg_latency_ms ? Math.round(s.avg_latency_ms) + " ms" : "\u2013"}</p>
+    </details>`;
 }
 
 /* ---------------- setup ---------------- */
@@ -422,6 +500,7 @@ $("#s-reset").onclick = async () => { if (!confirm("Clear all alerts, the strate
   await loadStatus();
   await loadSettings();
   $("#f-lev").value = S.settings.leverage;
+  $("#f-qty").value = typical();
   await loadProducts();
   await Promise.all([loadMarket(), loadAccount(), loadAlerts(), loadStats()]);
   updateForm(); connectWS();

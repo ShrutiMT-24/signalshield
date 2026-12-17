@@ -13,6 +13,8 @@ DEFAULTS = {
     "manual_traders": 50000,        # active manual F&O traders who could start automating (assumption)
     "new_automators_pct": 1.0,      # of them who switch on bots because Safe Mode exists (assumption)
     "taker_rate_pct": 0.05,         # replaced by live Delta product taker_commission_rate when available
+    "pro_price_usd": 3,             # optional Safe Mode Pro fee per trader per month (assumption)
+    "pro_adoption_pct": 5,          # bot traders who pay for Pro (assumption)
 }
 
 
@@ -31,6 +33,9 @@ def compute(inp: dict) -> dict:
     new_vol = new_users * per_user_vol
     fee = v["taker_rate_pct"] / 100
     baseline_vol = orders * v["avg_order_usd"]
+    retained_fees = retained_vol * fee
+    new_fees = new_vol * fee
+    pro_revenue = v["bot_users"] * v["pro_adoption_pct"] / 100 * v["pro_price_usd"]
     return {
         "inputs": v,
         "baseline_bot_volume_usd": baseline_vol,
@@ -45,11 +50,17 @@ def compute(inp: dict) -> dict:
         "new_volume_usd": new_vol,
         "extra_orders_per_month": (retained_users + new_users) * v["alerts_per_user_day"] * month,
         "extra_fee_revenue_usd": (retained_vol + new_vol) * fee,
+        "retained_fee_revenue_usd": retained_fees,
+        "new_fee_revenue_usd": new_fees,
+        "pro_revenue_usd": pro_revenue,
+        "total_extra_revenue_usd": retained_fees + new_fees + pro_revenue,
         "formulae": {
             "faulty": "bot_users x alerts/day x 30 x fault_rate",
             "losses_avoided": "faulty x caught% x avg_order x loss_per_fault",
             "retained": "min(users, caught) x churn_after_bad_trade",
             "new_volume": "manual_traders x new_automators% x alerts/day x 30 x avg_order",
             "fees": "(retained_volume + new_volume) x taker_rate",
+            "pro": "bot_users x pro_adoption% x pro_price (optional)",
+            "total": "fees from kept traders + fees from new automators + Pro subscriptions",
         },
     }

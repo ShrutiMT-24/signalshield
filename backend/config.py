@@ -91,6 +91,7 @@ class RiskSettings:
     liq_buffer_pct: float = 3.0  # min distance (price %) between fill and liquidation after the trade
     delay_horizon_s: int = 10  # slippage forecast horizon (execution delay)
     # Decision
+    safe_mode: bool = True  # OFF = alerts go straight to Delta like today's Trading Bot (checks still shown)
     approval_timeout_s: int = 120
     block_when_data_missing: bool = False  # False => ask; True => block
     typical_qty: dict = field(default_factory=lambda: {"BTCUSD": 100, "ETHUSD": 100, "SOLUSD": 100})

@@ -25,6 +25,13 @@
 <main>
 <!-- ================= LIVE ================= -->
 <section id="tab-live" class="tab on">
+  <div class="modebar" id="modebar">
+    <div class="safe">
+      <label class="switch" title="Safe Mode on/off"><input type="checkbox" id="safe-toggle"><span></span></label>
+      <div><b>Safe Mode</b> <span class="tagline">preview: how it could look as one switch in Delta's Trading Bot</span><small id="safe-desc"></small></div>
+    </div>
+    <div class="viewsw"><span>View</span><div class="seg" id="view-seg"><button data-v="simple">Simple</button><button data-v="detailed">Detailed</button></div></div>
+  </div>
   <div class="stats" id="stats"></div>
   <div class="grid">
     <!-- column 1 -->
@@ -86,7 +93,7 @@
         <div id="mkt-head" class="mkt-head"></div>
         <svg id="spark" class="spark" viewBox="0 0 300 54" preserveAspectRatio="none"></svg>
         <div class="book" id="book"></div>
-        <h3>Expected cost vs order size <small>(p90, % of margin)</small></h3>
+        <h3 id="curve-h">Expected cost vs order size <small>(p90, % of margin)</small></h3>
         <svg id="curve" class="curve" viewBox="0 0 300 150"></svg>
         <p class="hint" id="curve-hint"></p>
       </div>

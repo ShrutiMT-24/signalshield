@@ -146,10 +146,13 @@ async def status(request: Request):
 async def stats():
     recs = engine.store.all()
     by = {"ALLOW": 0, "ASK": 0, "BLOCK": 0}
-    lat, avoided_notional, avoided_cost, wrong_way = [], 0.0, 0.0, 0
+    lat, avoided_notional, avoided_cost, wrong_way, unprotected = [], 0.0, 0.0, 0, 0
     for r in recs:
         d = r.get("decision")
         if not d:
+            continue
+        if r.get("safe_mode") is False:
+            unprotected += 1
             continue
         by[d["verdict"]] += 1
         if r.get("latency_ms"):
@@ -167,7 +170,7 @@ async def stats():
             wrong_way += 1 if (pf.get("wrong_way") or pf.get("over_exposed")) else 0
     return {"total": sum(by.values()), "by_verdict": by, "avg_latency_ms": sum(lat) / len(lat) if lat else None,
             "unwanted_notional_avoided_usd": avoided_notional, "fees_slippage_avoided_usd": avoided_cost,
-            "wrong_way_trades_stopped": wrong_way}
+            "wrong_way_trades_stopped": wrong_way, "sent_with_safe_mode_off": unprotected}
 
 
 # ---------------- market ----------------

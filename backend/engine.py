@@ -134,7 +134,16 @@ class Engine:
         self.ledger.set(a, g2f["target"] if g2f.get("target") is not None else (
             base + g2f.get("signed_order", 0) if base is not None else None))
         v = rec["decision"]["verdict"]
-        if v == "ALLOW":
+        rec["safe_mode"] = bool(self.settings.safe_mode)
+        if not self.settings.safe_mode:
+            # Today's Trading Bot behaviour: send every alert as is. The checks still ran, so the page can show
+            # what Safe Mode would have done.
+            rec["would_have"] = v
+            rec["status"] = "executing"
+            self.store.put(rec)
+            await self.publish("decision", rec)
+            await self._execute(rec, "original", via="Safe Mode OFF - sent straight to Delta")
+        elif v == "ALLOW":
             rec["status"] = "executing"
             self.store.put(rec)
             await self.publish("decision", rec)
