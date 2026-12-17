@@ -18,7 +18,9 @@ SignalShield sits between TradingView and Delta. Every alert passes three checks
 ## The judge's journey (every input editable)
 The page opens in a **Simple view**: one card per alert (*Sent to Delta*, *Needs your OK* or *Stopped*), one plain reason, the recommended button first and a 3-line checklist. **Detailed** shows every check, the order book and the cost curve. A **Safe Mode ON/OFF switch** previews how it could look as one setting in Delta's Trading Bot: OFF sends alerts straight to Delta like today (and shows what Safe Mode would have caught), ON checks them first. Fire an alert from the page. It is POSTed to the same webhook TradingView uses, using Delta's own alert format plus four strategy fields. Then watch the three checks, the decision and the reason. Approve, resize or skip it, and check the order ID against Delta's Order History. Seven presets are provided: normal, lost alert (Ravi), duplicate, late, fat finger, high leverage, and big size. Every risk limit is a slider, and **Re-check** re-runs an old alert under new limits with fresh data, sending nothing.
 
-## Results on Delta's real APIs (16 Dec 2026)
+## Results on Delta's real APIs (16–17 Dec 2026)
+We started testing on Delta's real APIs on 16 Dec 2026 and tested again at the venue on 17 Dec. Since 16 Dec the app has been recording live Delta order books, and the slippage model keeps learning from them (60,000+ samples so far). The benchmark rows below were measured on 16 Dec.
+
 | What we measured | Result |
 |---|---|
 | Real order through the full journey | ALLOW → SELL 30 BTCUSD @ 44,964, **Delta order id 2182276683**, matched in Delta's Order History |
