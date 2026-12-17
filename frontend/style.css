@@ -214,3 +214,4 @@ details.more>summary{cursor:pointer;color:var(--mute);margin:4px 0 12px;font-siz
 .flow div.new{border-color:var(--accent);background:rgba(52,211,181,.1)}
 .flow i{align-self:center;color:var(--mute);font-style:normal}
 .revsrc td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+@media (max-width:600px){.flow{flex-direction:column;flex-wrap:nowrap}.flow div{min-width:0}.flow i{transform:rotate(90deg)}}
